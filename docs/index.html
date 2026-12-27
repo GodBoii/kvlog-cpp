@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>kvlog-cpp v2.0 — Storage Engine Internals Lab</title>
+  <meta name="description" content="Interactive C++20 storage engine lab comparing Bitcask append-only logs, IEEE CRC32 crash recovery, Bloom filters, and Mini-LSM SSTables." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand"><span class="brand-dot"></span>KVLOG STORAGE LAB <span class="ver">v2.0</span></div>
+      <nav class="nav">
+        <a href="#sandbox">Dual-Engine Lab</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#bloom">Bloom FPR</a>
+        <a href="#data">Measured Data</a>
+        <a href="https://github.com/ihariprasanth/kvlog-cpp" target="_blank" rel="noopener noreferrer" class="btn-outline">GitHub Source ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <p class="eyebrow">C++20 Storage Internals · Bitcask · LSM-Tree · IEEE CRC32 · Bloom Filter</p>
+        <h1>Append-Only Logs vs.<br /><span class="accent">LSM-Trees &amp; Bloom Filters</span></h1>
+        <p class="lead">
+          Experiment live with binary log framing, <strong>stale overwrites</strong>, <strong>tombstone deletes</strong>,
+          <strong>tail crash injection + CRC32 recovery</strong>, <strong>SSTable flushes</strong>, and <strong>Bloom filter skips</strong> —
+          paired with real disk I/O benchmarks.
+        </p>
+        <div class="hero-pills">
+          <span class="pill amber">Bitcask Log</span>
+          <span class="pill">IEEE CRC32</span>
+          <span class="pill">Crash Recovery</span>
+          <span class="pill emerald">Mini-LSM + WAL</span>
+          <span class="pill">SSTable Sparse Index</span>
+          <span class="pill amber">Bloom Filter (10 bpk)</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="sandbox" class="section">
+      <div class="container">
+        <div class="sec-head">
+          <div>
+            <p class="eyebrow">Interactive Internals Simulator</p>
+            <h2>Dual-Engine Log &amp; Compaction Lab</h2>
+          </div>
+          <p class="sec-note">Every command executes simultaneously against both <strong>Bitcask</strong> and <strong>Mini-LSM</strong> so you can compare disk layout &amp; read paths live.</p>
+        </div>
+
+        <div class="cmd-bar card">
+          <div class="cmd-inputs">
+            <input id="keyInput" type="text" value="user:1" placeholder="key (e.g. user:1)" aria-label="Key" />
+            <input id="valInput" type="text" value="alice" placeholder="value (e.g. alice)" aria-label="Value" />
+          </div>
+          <div class="cmd-btns">
+            <button type="button" id="btnPut" class="btn btn-primary">PUT</button>
+            <button type="button" id="btnGet" class="btn">GET</button>
+            <button type="button" id="btnDel" class="btn">DELETE</button>
+            <button type="button" id="btnStorm" class="btn">Overwrite Storm ×6</button>
+            <button type="button" id="btnCompact" class="btn">Compact / Flush</button>
+            <button type="button" id="btnCrash" class="btn btn-danger">Inject Crash</button>
+            <button type="button" id="btnRecover" class="btn">Recover</button>
+            <button type="button" id="btnReset" class="btn">Reset</button>
+          </div>
+        </div>
+
+        <div id="traceBanner" class="trace-banner card">Ready — run <strong>PUT</strong>, <strong>GET</strong>, <strong>Overwrite Storm</strong>, or <strong>Inject Crash</strong> to inspect storage engine internals.</div>
+
+        <div class="dual-grid">
+          <div class="card engine-panel">
+            <div class="panel-head">
+              <h3>Bitcask (Append-Only Log)</h3>
+              <span id="bcStats" class="mini-stat">0 live · 0 stale</span>
+            </div>
+            <p class="sub-lbl">Binary Log Tape (<code>[K][CRC][len][flag][key][val]</code>)</p>
+            <div id="logTape" class="log-tape"></div>
+            <p class="sub-lbl">In-Memory Hash Index (<code>key → record #</code>)</p>
+            <div id="hashIndex" class="chip-grid"></div>
+          </div>
+
+          <div class="card engine-panel">
+            <div class="panel-head">
+              <h3>Mini-LSM (Memtable → SSTable)</h3>
+              <span id="lsmStats" class="mini-stat">0 mem · 0 SST · 0 skips</span>
+            </div>
+            <p class="sub-lbl">Sorted Memtable (<code>std::map</code>, flushes at 4 keys)</p>
+            <div id="memtableView" class="chip-grid"></div>
+            <p class="sub-lbl">Immutable SSTables &amp; Live Bloom Bit Array</p>
+            <div id="sstView" class="sst-stack"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks" class="section">
+      <div class="container">
+        <div class="sec-head">
+          <div>
+            <p class="eyebrow">Real C++20 Disk I/O Measurements</p>
+            <h2>Bitcask vs. Mini-LSM Benchmarks</h2>
+          </div>
+        </div>
+
+        <div class="tab-bar">
+          <button type="button" class="tab active" data-chart="engine_throughput.svg" data-caption="Real disk I/O throughput across 1,200 inserts + 2,400 overwrites (120B values), 800 GET hits, and 800 missing-key GETs.">Throughput Comparison</button>
+          <button type="button" class="tab" data-chart="compaction_reclaim.svg" data-caption="On-disk footprint before vs. after compaction following a 3× overwrite storm, annotated with measured Write Amplification.">Compaction &amp; Write Amp</button>
+        </div>
+
+        <div class="chart-card card">
+          <img id="activeChartImg" src="./charts/engine_throughput.svg" alt="Storage engine benchmark chart" />
+          <p id="activeChartCaption" class="chart-caption">Real disk I/O throughput across 1,200 inserts + 2,400 overwrites (120B values), 800 GET hits, and 800 missing-key GETs.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="bloom" class="section">
+      <div class="container">
+        <div class="sec-head">
+          <div>
+            <p class="eyebrow">Probabilistic Indexing</p>
+            <h2>Bloom Filter FPR: Measured vs. Theoretical</h2>
+          </div>
+          <p class="sec-note">Kirsch-Mitzenmacher double hashing (<code>FNV-1a 64</code> + <code>SplitMix64</code>) over 4,000 inserted keys and 10,000 missing-key probes.</p>
+        </div>
+        <div class="chart-card card">
+          <img src="./charts/bloom_fpr_curve.svg" alt="Bloom filter false positive rate curve" />
+        </div>
+      </div>
+    </section>
+
+    <section id="data" class="section">
+      <div class="container">
+        <div class="sec-head">
+          <div>
+            <p class="eyebrow">Reproducible CSV Outputs</p>
+            <h2>Measured Engine Comparison Table</h2>
+          </div>
+        </div>
+        <div id="engineTableWrap" class="table-wrap card"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <p>Built by <strong>Hariprasanth T</strong> · All metrics measured by <code>kvlog_bench</code> (C++20 Release) · MIT License · <a href="https://github.com/ihariprasanth/kvlog-cpp" target="_blank" rel="noopener noreferrer">Source on GitHub ↗</a></p>
+    </div>
+  </footer>
+
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

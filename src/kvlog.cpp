@@ -55,11 +55,31 @@ Store::Store(std::filesystem::path path) : path_(std::move(path)) {
         }
     }
     recover();
+    reopen_streams();
 }
 
-Store::~Store() = default;
+Store::~Store() {
+    if (writer_.is_open()) writer_.close();
+    if (reader_.is_open()) reader_.close();
+}
+
+void Store::reopen_streams() {
+    if (writer_.is_open()) writer_.close();
+    if (reader_.is_open()) reader_.close();
+    writer_.open(path_, std::ios::binary | std::ios::app);
+    if (!writer_) {
+        throw std::runtime_error("Failed to open log file for append: " + path_.string());
+    }
+    reader_.open(path_, std::ios::binary);
+    if (!reader_) {
+        throw std::runtime_error("Failed to open log file for read: " + path_.string());
+    }
+}
 
 void Store::recover() {
+    if (writer_.is_open()) writer_.close();
+    if (reader_.is_open()) reader_.close();
+
     index_.clear();
     total_records_ = 0;
     corrupted_tail_bytes_ = 0;
@@ -103,7 +123,7 @@ void Store::recover() {
         }
 
         std::uint32_t crc = 0xFFFFFFFFu;
-        crc = crc32_update(crc, header.data() + 5, 9);  // klen + vlen + flag
+        crc = crc32_update(crc, header.data() + 5, 9);
         crc = crc32_update(crc, reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
         if (vlen > 0) {
             crc = crc32_update(crc, reinterpret_cast<const std::uint8_t*>(val.data()), val.size());
@@ -127,8 +147,8 @@ void Store::recover() {
     if (offset < file_size && corrupted_tail_bytes_ == 0) {
         corrupted_tail_bytes_ = static_cast<std::size_t>(file_size - offset);
     }
+    in.close();
     if (corrupted_tail_bytes_ > 0) {
-        in.close();
         std::filesystem::resize_file(path_, offset);
     }
     write_offset_ = offset;
@@ -155,26 +175,26 @@ void Store::append_record(const std::string& key, const std::string& value, std:
     }
     write_u32_le(header.data() + 1, ~crc);
 
-    std::ofstream out(path_, std::ios::binary | std::ios::app);
-    if (!out) {
-        throw std::runtime_error("Failed to open log file for append: " + path_.string());
-    }
-    out.write(reinterpret_cast<const char*>(header.data()), static_cast<std::streamsize>(kHeaderSize));
-    out.write(key.data(), static_cast<std::streamsize>(klen));
+    writer_.write(reinterpret_cast<const char*>(header.data()), static_cast<std::streamsize>(kHeaderSize));
+    writer_.write(key.data(), static_cast<std::streamsize>(klen));
     if (vlen > 0) {
-        out.write(value.data(), static_cast<std::streamsize>(vlen));
+        writer_.write(value.data(), static_cast<std::streamsize>(vlen));
     }
-    out.flush();
-    if (!out) {
+    writer_.flush();
+    if (!writer_) {
         throw std::runtime_error("Failed writing record to log file");
     }
+
+    const std::uint64_t rec_bytes = static_cast<std::uint64_t>(kHeaderSize) + klen + vlen;
+    logical_bytes_written_ += key.size() + value.size();
+    physical_bytes_written_ += rec_bytes;
 
     if (flag == kFlagPut) {
         index_[key] = IndexEntry{write_offset_ + kHeaderSize + klen, vlen};
     } else {
         index_.erase(key);
     }
-    write_offset_ += static_cast<std::uint64_t>(kHeaderSize) + klen + vlen;
+    write_offset_ += rec_bytes;
     ++total_records_;
 }
 
@@ -187,16 +207,14 @@ std::optional<std::string> Store::get(const std::string& key) const {
     if (it == index_.end()) {
         return std::nullopt;
     }
-    std::ifstream in(path_, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("Failed to open log file for read");
-    }
+    reader_.clear();
+    reader_.seekg(static_cast<std::streamoff>(it->second.value_offset));
     std::string value(it->second.value_len, '\0');
-    in.seekg(static_cast<std::streamoff>(it->second.value_offset));
     if (it->second.value_len > 0 &&
-        !in.read(value.data(), static_cast<std::streamsize>(it->second.value_len))) {
+        !reader_.read(value.data(), static_cast<std::streamsize>(it->second.value_len))) {
         throw std::runtime_error("Failed reading value bytes from log file");
     }
+    ++disk_reads_;
     return value;
 }
 
@@ -215,6 +233,7 @@ void Store::compact() {
         std::filesystem::remove(tmp_path);
     }
 
+    std::uint64_t rewritten_bytes = 0;
     {
         Store compacted(tmp_path);
         for (const auto& k : keys()) {
@@ -223,11 +242,17 @@ void Store::compact() {
                 compacted.put(k, *val);
             }
         }
+        rewritten_bytes = compacted.stats().file_bytes;
     }
 
+    if (writer_.is_open()) writer_.close();
+    if (reader_.is_open()) reader_.close();
     std::filesystem::remove(path_);
     std::filesystem::rename(tmp_path, path_);
+    physical_bytes_written_ += rewritten_bytes;
+    ++compactions_;
     recover();
+    reopen_streams();
 }
 
 std::vector<std::string> Store::keys() const {
@@ -240,6 +265,18 @@ std::vector<std::string> Store::keys() const {
     return out;
 }
 
+std::vector<std::pair<std::string, std::string>> Store::scan(const std::string& lo, const std::string& hi) const {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const auto& k : keys()) {
+        if (k < lo) continue;
+        if (k > hi) break;
+        if (auto v = get(k); v.has_value()) {
+            out.emplace_back(k, std::move(*v));
+        }
+    }
+    return out;
+}
+
 Stats Store::stats() const {
     const std::uint64_t fsize = std::filesystem::exists(path_) ? std::filesystem::file_size(path_) : 0;
     const std::size_t live = index_.size();
@@ -249,6 +286,10 @@ Stats Store::stats() const {
         .stale_records = total_records_ >= live ? (total_records_ - live) : 0,
         .file_bytes = fsize,
         .corrupted_tail_bytes = corrupted_tail_bytes_,
+        .logical_bytes_written = logical_bytes_written_,
+        .physical_bytes_written = physical_bytes_written_,
+        .disk_reads = disk_reads_,
+        .compactions = compactions_,
     };
 }
 

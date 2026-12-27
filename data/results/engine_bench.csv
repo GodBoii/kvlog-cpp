@@ -1,0 +1,4 @@
+engine,put_ops_s,get_hit_ops_s,get_miss_ops_s,scan_ms,bytes_before_compact,bytes_after_compact,write_amp,bloom_skips,disk_reads_miss
+Bitcask,73943.4,188266.3,19656019.7,1.528,518400,172800,1.477,0,0
+LSM_NoBloom,1851.0,1822.9,7174887.9,2.370,238941,166800,3.532,0,0
+LSM_Bloom10,1780.9,5558.5,13355592.7,1.838,238941,166800,3.532,0,0

@@ -16,6 +16,10 @@ struct Stats {
     std::size_t stale_records = 0;
     std::uint64_t file_bytes = 0;
     std::size_t corrupted_tail_bytes = 0;
+    std::uint64_t logical_bytes_written = 0;
+    std::uint64_t physical_bytes_written = 0;
+    std::size_t disk_reads = 0;
+    std::size_t compactions = 0;
 };
 
 class Store {
@@ -32,6 +36,7 @@ public:
     void compact();
 
     std::vector<std::string> keys() const;
+    std::vector<std::pair<std::string, std::string>> scan(const std::string& lo, const std::string& hi) const;
     Stats stats() const;
 
     static std::uint32_t crc32(const std::uint8_t* data, std::size_t len);
@@ -43,6 +48,7 @@ private:
     };
 
     void recover();
+    void reopen_streams();
     void append_record(const std::string& key, const std::string& value, std::uint8_t flag);
 
     std::filesystem::path path_;
@@ -50,6 +56,12 @@ private:
     std::size_t total_records_ = 0;
     std::size_t corrupted_tail_bytes_ = 0;
     std::uint64_t write_offset_ = 0;
+    std::uint64_t logical_bytes_written_ = 0;
+    std::uint64_t physical_bytes_written_ = 0;
+    mutable std::size_t disk_reads_ = 0;
+    std::size_t compactions_ = 0;
+    std::ofstream writer_;
+    mutable std::ifstream reader_;
 };
 
 }  // namespace kvlog
