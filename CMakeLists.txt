@@ -23,3 +23,6 @@ enable_testing()
 add_executable(kvlog_tests tests/test_kvlog.cpp)
 target_link_libraries(kvlog_tests PRIVATE kvlog)
 add_test(NAME kvlog_unit_tests COMMAND kvlog_tests)
+add_test(NAME kvlog_cli_scans
+         COMMAND ${CMAKE_COMMAND} -DCLI=$<TARGET_FILE:kvlog_cli>
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli_scans.cmake)
