@@ -50,6 +50,12 @@ ctest --test-dir build --output-on-failure
 python3 scripts/generate_charts.py
 ```
 
+## Open to Contributors
+
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/ihariprasanth/kvlog-cpp/pulls) [![Good First Issues](https://img.shields.io/github/issues/ihariprasanth/kvlog-cpp/good%20first%20issue)](https://github.com/ihariprasanth/kvlog-cpp/issues) [![Open Issues](https://img.shields.io/github/issues/ihariprasanth/kvlog-cpp)](https://github.com/ihariprasanth/kvlog-cpp/issues)
+
+Collaborators and open-source contributors are welcome! Check [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, test commands, and open ideas — or [open a feature idea issue](https://github.com/ihariprasanth/kvlog-cpp/issues/new/choose) to claim a task or request collaborator access.
+
 ## License
 
 MIT License — see [LICENSE](LICENSE).
