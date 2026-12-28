@@ -50,6 +50,21 @@ ctest --test-dir build --output-on-failure
 python3 scripts/generate_charts.py
 ```
 
+## Read an ordered slice of a Bitcask log
+
+On an existing log, `scan` includes both ends of a lexicographic key range.
+`prefix` matches whole key prefixes, including a key equal to the prefix. Pass
+an empty prefix (`""`) to read every live key. Both commands print one
+tab-separated key/value pair per line in key order; no matches print nothing.
+Overwritten keys show only their latest value and deleted keys are not listed.
+
+```sh
+./build/kvlog_cli example.kvlog put user:1 Ada
+./build/kvlog_cli example.kvlog put user:2 Lin
+./build/kvlog_cli example.kvlog scan user:1 user:2
+./build/kvlog_cli example.kvlog prefix user:
+```
+
 ## Open to Contributors
 
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/ihariprasanth/kvlog-cpp/pulls) [![Good First Issues](https://img.shields.io/github/issues/ihariprasanth/kvlog-cpp/good%20first%20issue)](https://github.com/ihariprasanth/kvlog-cpp/issues) [![Open Issues](https://img.shields.io/github/issues/ihariprasanth/kvlog-cpp)](https://github.com/ihariprasanth/kvlog-cpp/issues)
